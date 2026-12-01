@@ -29,8 +29,13 @@ struct LidRelayApp: App {
                 Menu("Devices") {
                     ForEach(switcher.known) { device in
                         Button("Forget \(device.name)") { switcher.forget(device) }
+                            .disabled(switcher.isBusy)
                     }
+                    Divider()
+                    Button("Find connected devices") { switcher.findDevices() }
                 }
+            } else if switcher.bluetoothOn {
+                Button("Find connected devices") { switcher.findDevices() }
             }
             Button("Play the arrival animation") { switcher.hud.show(.arrived, switcher.demoDevices) }
             Button("Quit LidRelay") { NSApp.terminate(nil) }

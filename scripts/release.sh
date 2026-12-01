@@ -40,8 +40,12 @@ for bin in "${EXECUTABLES[@]}"; do
   for arch in arm64 x86_64; do
     case " $archs " in *" $arch "*) ;; *) echo "$bin lacks $arch (has: $archs)" >&2; exit 1 ;; esac
   done
-  # Every slice must run on the oldest macOS the Info.plist promises.
-  for minos in $(vtool -show-build "$bin" | awk '$1 == "minos" { print $2 }'); do
+  # Every slice must run on the oldest macOS the Info.plist promises. A probe that reads nothing is a failure, not a pass.
+  versions="$(vtool -show-build "$bin" | awk '$1 == "minos" { print $2 }')"
+  if [ "$(printf '%s\n' "$versions" | grep -c .)" -ne 2 ]; then
+    echo "could not read a minimum macOS for both slices of $bin" >&2; exit 1
+  fi
+  for minos in $versions; do
     if [ "$(printf '%s\n%s\n' "$minos" "$MIN_MACOS" | sort -V | tail -n 1)" != "$MIN_MACOS" ]; then
       echo "$bin needs macOS $minos, but Info.plist promises $MIN_MACOS" >&2; exit 1
     fi
@@ -57,7 +61,7 @@ codesign --force --options runtime --timestamp \
   --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
-rm -f "$ZIP" "$STAGING_ZIP"
+rm -f "$STAGING_ZIP"
 ditto -c -k --keepParent "$APP" "$STAGING_ZIP"
 
 if [ "$MODE" = "sign-only" ]; then
@@ -77,9 +81,10 @@ echo "==> Verifying like Gatekeeper"
 xcrun stapler validate "$APP"
 spctl --assess --type exec --verbose=2 "$APP"
 
-# The distributable zip only exists once every check above has passed.
+# The distributable zip is replaced only once every check above has passed, and in one move.
 rm -f "$STAGING_ZIP"
-ditto -c -k --keepParent "$APP" "$ZIP"
+ditto -c -k --keepParent "$APP" "$ZIP.tmp"
+mv -f "$ZIP.tmp" "$ZIP"
 
 echo
 echo "artifact: $ZIP"

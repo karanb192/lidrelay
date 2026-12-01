@@ -151,11 +151,24 @@ final class Switcher: ObservableObject {
         if here.contains(device) || held.contains(device) { release([device]) } else { take([device]) }
     }
 
+    /// Queued behind any release or take, so an operation never sees its device vanish half way.
     func forget(_ device: Device) {
-        device.forget()
-        log("forgot the \(device.noun)")
-        known = Device.known
-        refresh()
+        work.async {
+            device.forget()
+            log("forgot the \(device.noun)")
+            let state = Self.read(battery: false)
+            DispatchQueue.main.async { self.apply(state) }
+        }
+    }
+
+    /// Enrols whatever is connected now, including a device that was forgotten earlier.
+    func findDevices() {
+        work.async {
+            Device.clearIgnored()
+            Bluetooth.learn()
+            let state = Self.read(battery: true)
+            DispatchQueue.main.async { self.apply(state) }
+        }
     }
 
     private func askForAccess() {
@@ -179,6 +192,7 @@ final class Switcher: ObservableObject {
         guard !isBusy, !devices.isEmpty else { return }
         activity = .taking
         let sleepsBefore = sleeps
+        let epoch = Bluetooth.currentEpoch
         work.async {
             let before = Self.read(battery: false)
             guard before.radio == .on else {
@@ -199,8 +213,16 @@ final class Switcher: ObservableObject {
             }
             DispatchQueue.main.async { self.hud.show(.taking, missing) }
             // One budget for the whole take, so a device that never answers cannot hold the controls for minutes.
-            let deadline = Date().addingTimeInterval(min(75, 35 * Double(missing.count)))
-            let failed = missing.filter { !Bluetooth.take($0, until: deadline) }
+            // Every device gets a try in each round, so one that never answers cannot starve the others.
+            let deadline = Date().addingTimeInterval(min(110, 35 * Double(missing.count)))
+            var failed = missing
+            var round = 0
+            while !failed.isEmpty, Date() < deadline, Bluetooth.currentEpoch == epoch {
+                round += 1
+                if round > 1 { Thread.sleep(forTimeInterval: 2) }
+                failed = failed.filter { !Bluetooth.attempt($0, epoch: epoch, until: deadline) }
+            }
+            log("take: \(Device.list(missing)), round \(round), " + (failed.isEmpty ? "all connected" : "not connected: \(Device.list(failed))"))
             let state = Self.read(battery: true)
             DispatchQueue.main.async {
                 if self.sleeps != sleepsBefore {
@@ -225,16 +247,19 @@ final class Switcher: ObservableObject {
         guard !isBusy, !devices.isEmpty else { return }
         activity = .releasing
         work.async {
-            let report = Bluetooth.release(devices, deadline: 8)
+            let report = Bluetooth.release(devices, until: Date().addingTimeInterval(12))
             let state = Self.read(battery: false)
             log("release: \(Self.describe(report, of: devices))")
             DispatchQueue.main.async {
                 self.apply(state)
-                if report.verified, report.stillHeld.isEmpty {
+                if !report.verified {
+                    self.hud.show(.releaseUnverified, devices)
+                    self.finish(.failed)
+                } else if report.stillHeld.isEmpty {
                     self.hud.show(.released, devices)
                     self.finish(.idle)
                 } else {
-                    self.hud.show(.releaseFailed, report.verified ? report.stillHeld : devices)
+                    self.hud.show(.releaseFailed, report.stillHeld)
                     self.finish(.failed)
                 }
             }
@@ -257,7 +282,7 @@ final class Switcher: ObservableObject {
     }
 
     /// Runs inside the sleep notice, before macOS is allowed to sleep. macOS waits about 30 seconds for the
-    /// acknowledgement; this keeps well inside that with one deadline for every device.
+    /// acknowledgement; everything here, the check included, ends by one 12 second cutoff.
     private func releaseForSleep() {
         guard releaseOnSleep, !known.isEmpty, Bluetooth.access == .allowed else { return }
         let started = Date()
@@ -265,10 +290,12 @@ final class Switcher: ObservableObject {
         // A take in flight would pair the device again after the release, so stop it first.
         Bluetooth.suspend()
         let devices = known
-        let report = Bluetooth.release(devices, deadline: 8, evenIfSuspended: true)
+        let report = Bluetooth.release(devices, until: started.addingTimeInterval(12), evenIfSuspended: true)
         log(String(format: "sleep: %@ in %.2f s", Self.describe(report, of: devices), Date().timeIntervalSince(started)))
+        // An unchecked release says nothing about the devices, so the last known state stays.
+        guard report.verified else { return }
         here = Set(report.stillHeld).intersection(here)
-        held = Set(report.verified ? report.stillHeld : devices)
+        held = Set(report.stillHeld)
     }
 
     private static func describe(_ report: Bluetooth.ReleaseReport, of devices: [Device]) -> String {
@@ -318,10 +345,10 @@ final class Switcher: ObservableObject {
         case .on:
             break
         }
-        guard let links = Bluetooth.links() else { return snapshot }
+        guard let links = Bluetooth.links(until: Date().addingTimeInterval(6)) else { return snapshot }
         snapshot.radio = .on
         for device in known {
-            guard let address = device.address, let link = links[address] else { continue }
+            guard let address = device.address, let link = links[Bluetooth.normalise(address)] else { continue }
             if link.paired { snapshot.held.insert(device) }
             if link.connected { snapshot.here.insert(device) }
         }
@@ -331,6 +358,9 @@ final class Switcher: ObservableObject {
 
     private func apply(_ state: Snapshot) {
         if known != state.known { known = state.known }
+        if radio != state.radio || (state.radio != .unknown && (here != state.here || held != state.held)) {
+            log("state: bluetooth=\(state.radio) connected=\(state.known.filter(state.here.contains).map(\.noun)) paired=\(state.known.filter(state.held.contains).map(\.noun))")
+        }
         if radio != state.radio { radio = state.radio }
         // A helper that did not answer says nothing about the devices, so the last known state stays.
         guard state.radio != .unknown else { return }

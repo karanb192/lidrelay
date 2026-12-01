@@ -13,6 +13,8 @@ enum Render {
             ("taking", .taking, pair),
             ("released", .released, pair),
             ("failed", .failed, pair),
+            ("release-failed", .releaseFailed, pair),
+            ("release-unverified", .releaseUnverified, pair),
             ("bluetooth-off", .bluetoothOff, pair),
             ("arrived-mouse", .arrived, [.mouse]),
             ("arrived-trackpad", .arrived, [.keyboard, .trackpad]),

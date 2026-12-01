@@ -27,7 +27,7 @@ The two Macs never talk to each other. There is no network link, no account and 
 
 A Magic device answers only the Mac it is paired with, and a second Mac cannot pull it away. So the Mac you leave has to let go first. LidRelay removes the pairing as that Mac sleeps, and the Mac you open pairs again by the device's address.
 
-LidRelay learns your devices by itself: the first time an Apple keyboard, mouse or trackpad is connected to a Mac that runs LidRelay, it remembers it. Nothing is typed in. It keeps that device until you choose Devices > Forget in the menu, so a visitor's keyboard never replaces yours.
+LidRelay learns your devices by itself: the first time an Apple keyboard, mouse or trackpad is connected to a Mac that runs LidRelay, it remembers it. Nothing is typed in. It keeps that device until you choose Devices > Forget in the menu, so a visitor's keyboard never replaces yours. Devices > Find connected devices enrols whatever is connected now.
 
 ## Status
 
