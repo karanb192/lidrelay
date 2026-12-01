@@ -20,10 +20,18 @@ struct LidRelayApp: App {
                 }
             }
             Divider()
-            Toggle("Release when this Mac sleeps", isOn: $switcher.releaseOnSleep)
+            Toggle(switcher.canReleaseOnSleep ? "Release when this Mac sleeps" : "Release when this Mac sleeps (unavailable)", isOn: $switcher.releaseOnSleep)
+                .disabled(!switcher.canReleaseOnSleep)
             Toggle("Take when this Mac wakes", isOn: $switcher.takeOnWake)
             Toggle("Open at login", isOn: $switcher.opensAtLogin)
             Divider()
+            if !switcher.known.isEmpty {
+                Menu("Devices") {
+                    ForEach(switcher.known) { device in
+                        Button("Forget \(device.name)") { switcher.forget(device) }
+                    }
+                }
+            }
             Button("Play the arrival animation") { switcher.hud.show(.arrived, switcher.demoDevices) }
             Button("Quit LidRelay") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")

@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 enum HUDPhase {
-    case taking, arrived, released, failed, bluetoothOff
+    case taking, arrived, released, failed, releaseFailed, bluetoothOff
 
-    var needsAttention: Bool { self == .failed || self == .bluetoothOff }
+    var needsAttention: Bool { self == .failed || self == .releaseFailed || self == .bluetoothOff }
 }
 
 struct HUDMetrics {
@@ -61,6 +61,7 @@ struct HUDView: View {
         case .arrived: return names.prefix(1).uppercased() + names.dropFirst() + (model.devices.count > 1 ? " are here" : " is here")
         case .released: return "Released"
         case .failed: return "Couldn't reach your \(names)"
+        case .releaseFailed: return "Couldn't release your \(names)"
         case .bluetoothOff: return "Bluetooth is off on this Mac"
         }
     }
@@ -69,6 +70,7 @@ struct HUDView: View {
         switch model.phase {
         case .released: return "Ready for your other Mac"
         case .failed: return "Your other Mac may still hold \(model.devices.count > 1 ? "them" : "it"). Release there, or use the cable."
+        case .releaseFailed: return "This Mac still holds \(model.devices.count > 1 ? "them" : "it"). Try again, or remove \(model.devices.count > 1 ? "them" : "it") in Bluetooth settings."
         case .bluetoothOff: return "Click here to turn it on and bring your \(Device.list(model.devices)) over."
         default: return nil
         }
@@ -222,7 +224,7 @@ final class HUDController {
             }
             after(1.7, token) { self.hide(token) }
 
-        case .failed, .bluetoothOff:
+        case .failed, .releaseFailed, .bluetoothOff:
             m.breathing = false
             m.litRows = 0
             m.mouseLit = false

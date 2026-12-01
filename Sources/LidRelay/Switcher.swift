@@ -6,17 +6,28 @@ enum Activity: Equatable {
     case idle, taking, releasing, failed
 }
 
+enum Radio: Equatable {
+    case on, off
+    /// macOS has not granted this app Bluetooth access.
+    case noAccess
+    /// The helper is missing or did not answer.
+    case unknown
+}
+
 final class Switcher: ObservableObject {
     static let shared = Switcher()
 
     @Published private(set) var known: [Device] = Device.known
+    /// Connected to this Mac right now.
     @Published private(set) var here: Set<Device> = []
+    /// Paired with this Mac, connected or not. This is what a release has to undo.
+    @Published private(set) var held: Set<Device> = []
     @Published private(set) var battery: [Device: Int] = [:]
-    @Published private(set) var bluetoothOn = true
+    @Published private(set) var radio: Radio = .on
     @Published private(set) var activity: Activity = .idle
+    @Published private(set) var canReleaseOnSleep = true
     @Published var releaseOnSleep: Bool { didSet { UserDefaults.standard.set(releaseOnSleep, forKey: "releaseOnSleep") } }
     @Published var takeOnWake: Bool { didSet { UserDefaults.standard.set(takeOnWake, forKey: "takeOnWake") } }
-
     @Published var opensAtLogin = SMAppService.mainApp.status == .enabled {
         didSet {
             guard opensAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
@@ -24,7 +35,11 @@ final class Switcher: ObservableObject {
                 if opensAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             } catch {
                 log("open at login: \(error.localizedDescription)")
-                opensAtLogin = SMAppService.mainApp.status == .enabled
+            }
+            let enabled = SMAppService.mainApp.status == .enabled
+            if opensAtLogin != enabled {
+                log("open at login: not enabled, status \(SMAppService.mainApp.status.rawValue)")
+                opensAtLogin = enabled
             }
         }
     }
@@ -35,6 +50,9 @@ final class Switcher: ObservableObject {
     private var hotKey: HotKey?
     private var timer: Timer?
     private var ticks = 0
+    private var refreshing = false
+    private var wakePending = false
+    private var sleeps = 0
 
     private init() {
         UserDefaults.standard.register(defaults: ["releaseOnSleep": true, "takeOnWake": true])
@@ -44,54 +62,72 @@ final class Switcher: ObservableObject {
 
     func start() {
         power.onWillSleep = { [weak self] in self?.releaseForSleep() }
+        power.onDidWake = { Bluetooth.resume() }
         power.onScreenWake = { [weak self] in self?.wake() }
         power.start()
+        canReleaseOnSleep = power.isWatchingSleep
         hud.onTap = { [weak self] phase in
             if phase == .bluetoothOff { self?.turnBluetoothOn(thenTake: true) }
         }
         hotKey = HotKey { [weak self] in self?.toggle() }
-        work.async {
-            Bluetooth.learn()
-            let state = Self.read(battery: false)
-            log("start: helper=\(Bluetooth.tool ?? "missing") bluetooth=\(state.bluetoothOn) known=\(state.known.map(\.noun)) here=\(state.here.map(\.noun).sorted())")
+        if Bluetooth.access == .undetermined {
+            Bluetooth.requestAccess { [weak self] in self?.refresh() }
         }
+        log("start: helper=\(Bluetooth.tool == nil ? "missing" : "found") access=\(Bluetooth.access) sleepWatch=\(power.isWatchingSleep)")
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refresh() }
     }
 
     // MARK: What the menu shows
 
+    var bluetoothOn: Bool { radio == .on }
     private var present: [Device] { known.filter(here.contains) }
-    private var away: [Device] { known.filter { !here.contains($0) } }
+    private var idle: [Device] { known.filter { held.contains($0) && !here.contains($0) } }
+    private var away: [Device] { known.filter { !held.contains($0) && !here.contains($0) } }
 
-    private func sentence(_ devices: [Device], _ place: String, capitalised: Bool = true) -> String {
+    private func sentence(_ devices: [Device], _ place: String, capitalised: Bool) -> String {
         let names = Device.list(devices)
         let subject = capitalised ? names.prefix(1).uppercased() + names.dropFirst() : names
         return subject + (devices.count > 1 ? " are " : " is ") + place
     }
 
     var statusLine: String {
-        if Bluetooth.tool == nil { return "blueutil is missing. Install it with: brew install blueutil" }
-        if !bluetoothOn { return "Bluetooth is off on this Mac" }
+        switch radio {
+        case .noAccess: return "LidRelay needs Bluetooth access"
+        case .off: return "Bluetooth is off on this Mac"
+        case .unknown: return Bluetooth.tool == nil ? "The Bluetooth helper is missing from this build" : "Bluetooth is not answering"
+        case .on: break
+        }
         if known.isEmpty { return "Connect your Magic Keyboard or Mouse to this Mac once" }
-        if away.isEmpty { return sentence(present, "on this Mac") }
-        if present.isEmpty { return sentence(away, "away") }
-        return sentence(present, "on this Mac") + ", " + sentence(away, "away", capitalised: false)
+        let parts: [([Device], String)] = [
+            (present, "on this Mac"),
+            (idle, "paired here but not connected"),
+            (away, "away"),
+        ]
+        var line = ""
+        for (devices, place) in parts where !devices.isEmpty {
+            line += (line.isEmpty ? "" : ", ") + sentence(devices, place, capitalised: line.isEmpty)
+        }
+        return line
     }
 
-    var showsPrimary: Bool { !bluetoothOn || !known.isEmpty }
+    var showsPrimary: Bool { radio != .on ? radio != .unknown : !known.isEmpty }
 
     var primaryLabel: String {
-        if !bluetoothOn { return "Turn Bluetooth on" }
+        switch radio {
+        case .noAccess: return "Allow Bluetooth…"
+        case .off: return "Turn Bluetooth on"
+        case .unknown, .on: break
+        }
         switch activity {
         case .taking: return "Taking…"
         case .releasing: return "Releasing…"
-        default: return here.isEmpty ? "Take to this Mac" : "Release to the other Mac"
+        default: return held.isEmpty && here.isEmpty ? "Take to this Mac" : "Release to the other Mac"
         }
     }
 
     func label(for device: Device) -> String {
-        guard here.contains(device) else { return "Take the \(device.noun)" }
+        guard here.contains(device) || held.contains(device) else { return "Take the \(device.noun)" }
         if let level = battery[device] { return "Release the \(device.noun) (\(level)%)" }
         return "Release the \(device.noun)"
     }
@@ -102,47 +138,84 @@ final class Switcher: ObservableObject {
     // MARK: Actions
 
     func toggle() {
-        if !bluetoothOn { return turnBluetoothOn(thenTake: false) }
-        if here.isEmpty { take(away) } else { release(present) }
+        switch radio {
+        case .noAccess: return askForAccess()
+        case .off: return turnBluetoothOn(thenTake: false)
+        case .unknown: return
+        case .on: break
+        }
+        if held.isEmpty && here.isEmpty { take(known) } else { release(known) }
     }
 
     func toggle(_ device: Device) {
-        if here.contains(device) { release([device]) } else { take([device]) }
+        if here.contains(device) || held.contains(device) { release([device]) } else { take([device]) }
+    }
+
+    func forget(_ device: Device) {
+        device.forget()
+        log("forgot the \(device.noun)")
+        known = Device.known
+        refresh()
+    }
+
+    private func askForAccess() {
+        if Bluetooth.access == .undetermined {
+            Bluetooth.requestAccess { [weak self] in self?.refresh() }
+        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Ends an operation, then runs a wake that arrived while it was busy.
+    private func finish(_ result: Activity) {
+        activity = result
+        if wakePending {
+            wakePending = false
+            wake()
+        }
     }
 
     func take(_ devices: [Device]) {
         guard !isBusy, !devices.isEmpty else { return }
         activity = .taking
+        let sleepsBefore = sleeps
         work.async {
-            guard Bluetooth.isOn else {
-                let state = Self.read(battery: false)
+            let before = Self.read(battery: false)
+            guard before.radio == .on else {
                 DispatchQueue.main.async {
-                    self.apply(state)
-                    self.activity = .idle
-                    self.hud.show(.bluetoothOff, devices)
+                    self.apply(before)
+                    if before.radio == .off { self.hud.show(.bluetoothOff, devices) }
+                    self.finish(.idle)
                 }
                 return
             }
-            let missing = devices.filter { !Bluetooth.isHere($0) }
+            let missing = devices.filter { !before.here.contains($0) }
             guard !missing.isEmpty else {
-                let state = Self.read(battery: true)
                 DispatchQueue.main.async {
-                    self.apply(state)
-                    self.activity = .idle
+                    self.apply(before)
+                    self.finish(.idle)
                 }
                 return
             }
             DispatchQueue.main.async { self.hud.show(.taking, missing) }
-            let failed = missing.filter { !Bluetooth.take($0) }
+            // One budget for the whole take, so a device that never answers cannot hold the controls for minutes.
+            let deadline = Date().addingTimeInterval(min(75, 35 * Double(missing.count)))
+            let failed = missing.filter { !Bluetooth.take($0, until: deadline) }
             let state = Self.read(battery: true)
             DispatchQueue.main.async {
+                if self.sleeps != sleepsBefore {
+                    // Sleep cut in and released everything; the next wake starts again.
+                    self.hud.dismiss()
+                    self.finish(.idle)
+                    return
+                }
                 self.apply(state)
                 if failed.isEmpty {
-                    self.activity = .idle
                     self.hud.show(.arrived, missing)
+                    self.finish(.idle)
                 } else {
-                    self.activity = .failed
                     self.hud.show(.failed, failed)
+                    self.finish(.failed)
                 }
             }
         }
@@ -151,14 +224,19 @@ final class Switcher: ObservableObject {
     func release(_ devices: [Device]) {
         guard !isBusy, !devices.isEmpty else { return }
         activity = .releasing
-        hud.show(.released, devices)
         work.async {
-            devices.forEach(Bluetooth.release)
-            Thread.sleep(forTimeInterval: 1)
+            let report = Bluetooth.release(devices, deadline: 8)
             let state = Self.read(battery: false)
+            log("release: \(Self.describe(report, of: devices))")
             DispatchQueue.main.async {
                 self.apply(state)
-                self.activity = .idle
+                if report.verified, report.stillHeld.isEmpty {
+                    self.hud.show(.released, devices)
+                    self.finish(.idle)
+                } else {
+                    self.hud.show(.releaseFailed, report.verified ? report.stillHeld : devices)
+                    self.finish(.failed)
+                }
             }
         }
     }
@@ -170,25 +248,46 @@ final class Switcher: ObservableObject {
             // Devices this Mac still holds reconnect by themselves once the radio is back.
             Thread.sleep(forTimeInterval: 4)
             let state = Self.read(battery: true)
-            log("bluetooth turned on: \(state.bluetoothOn)")
+            log("bluetooth turned on: \(state.radio == .on)")
             DispatchQueue.main.async {
                 self.apply(state)
-                if thenTake, state.bluetoothOn { self.take(self.away) }
+                if thenTake, state.radio == .on { self.take(self.known) }
             }
         }
     }
 
+    /// Runs inside the sleep notice, before macOS is allowed to sleep. macOS waits about 30 seconds for the
+    /// acknowledgement; this keeps well inside that with one deadline for every device.
     private func releaseForSleep() {
-        guard releaseOnSleep, !here.isEmpty else { return }
+        guard releaseOnSleep, !known.isEmpty, Bluetooth.access == .allowed else { return }
         let started = Date()
-        here.forEach(Bluetooth.release)
-        log(String(format: "sleep: released %d device(s) in %.2f s", here.count, Date().timeIntervalSince(started)))
-        here = []
+        sleeps += 1
+        // A take in flight would pair the device again after the release, so stop it first.
+        Bluetooth.suspend()
+        let devices = known
+        let report = Bluetooth.release(devices, deadline: 8, evenIfSuspended: true)
+        log(String(format: "sleep: %@ in %.2f s", Self.describe(report, of: devices), Date().timeIntervalSince(started)))
+        here = Set(report.stillHeld).intersection(here)
+        held = Set(report.verified ? report.stillHeld : devices)
+    }
+
+    private static func describe(_ report: Bluetooth.ReleaseReport, of devices: [Device]) -> String {
+        guard report.verified else { return "asked to release \(Device.list(devices)), could not check the result" }
+        let released = devices.filter { !report.stillHeld.contains($0) }
+        var parts: [String] = []
+        if !released.isEmpty { parts.append("released \(Device.list(released))") }
+        if !report.stillHeld.isEmpty { parts.append("STILL PAIRED: \(Device.list(report.stillHeld))") }
+        return parts.joined(separator: "; ")
     }
 
     private func wake() {
+        Bluetooth.resume()
         log("screen wake: takeOnWake=\(takeOnWake)")
         guard takeOnWake, !known.isEmpty else { return refresh() }
+        guard !isBusy else {
+            wakePending = true
+            return
+        }
         take(known)
     }
 
@@ -197,35 +296,62 @@ final class Switcher: ObservableObject {
     private struct Snapshot {
         var known: [Device]
         var here: Set<Device>
+        var held: Set<Device>
         var battery: [Device: Int]?
-        var bluetoothOn: Bool
+        var radio: Radio
     }
 
     private static func read(battery: Bool) -> Snapshot {
-        let on = Bluetooth.isOn
         let known = Device.known
-        let here = on ? Set(known.filter(Bluetooth.isHere)) : []
-        let levels = battery ? (here.isEmpty ? [:] : Bluetooth.batteryLevels()) : nil
-        return Snapshot(known: known, here: here, battery: levels, bluetoothOn: on)
+        var snapshot = Snapshot(known: known, here: [], held: [], battery: battery ? [:] : nil, radio: .unknown)
+        // Asking the helper before access is granted would hang on the permission prompt.
+        guard Bluetooth.access == .allowed else {
+            snapshot.radio = .noAccess
+            return snapshot
+        }
+        switch Bluetooth.power {
+        case .off:
+            snapshot.radio = .off
+            return snapshot
+        case .unknown:
+            return snapshot
+        case .on:
+            break
+        }
+        guard let links = Bluetooth.links() else { return snapshot }
+        snapshot.radio = .on
+        for device in known {
+            guard let address = device.address, let link = links[address] else { continue }
+            if link.paired { snapshot.held.insert(device) }
+            if link.connected { snapshot.here.insert(device) }
+        }
+        if battery, !snapshot.here.isEmpty { snapshot.battery = Bluetooth.batteryLevels() }
+        return snapshot
     }
 
     private func apply(_ state: Snapshot) {
         if known != state.known { known = state.known }
+        if radio != state.radio { radio = state.radio }
+        // A helper that did not answer says nothing about the devices, so the last known state stays.
+        guard state.radio != .unknown else { return }
         if here != state.here { here = state.here }
-        if bluetoothOn != state.bluetoothOn { bluetoothOn = state.bluetoothOn }
+        if held != state.held { held = state.held }
         let levels = (state.battery ?? battery).filter { state.here.contains($0.key) }
         if battery != levels { battery = levels }
     }
 
     private func refresh() {
-        guard !isBusy else { return }
-        // Once a minute: pick up a new or replaced device, and read the batteries.
+        // One refresh at a time: a slow helper must not let them pile up behind each other.
+        guard !isBusy, !refreshing else { return }
+        refreshing = true
+        // Once a minute: pick up a newly connected device, and read the batteries.
         let slow = ticks % 12 == 0
         ticks += 1
         work.async {
             if slow { Bluetooth.learn() }
             let state = Self.read(battery: slow)
             DispatchQueue.main.async {
+                self.refreshing = false
                 guard !self.isBusy else { return }
                 self.apply(state)
                 if self.activity == .failed, !state.here.isEmpty { self.activity = .idle }
