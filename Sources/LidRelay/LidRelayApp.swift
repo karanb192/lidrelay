@@ -25,6 +25,10 @@ struct LidRelayApp: App {
                 ForEach(switcher.known) { device in
                     Button(switcher.label(for: device)) { switcher.toggle(device) }
                         .disabled(switcher.isBusy)
+                    if switcher.isIdle(device) {
+                        Button("Release the \(device.noun)") { switcher.release([device]) }
+                            .disabled(switcher.isBusy)
+                    }
                 }
             }
             Divider()

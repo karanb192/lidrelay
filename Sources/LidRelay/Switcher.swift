@@ -91,7 +91,7 @@ final class Switcher: ObservableObject {
 
     var bluetoothOn: Bool { radio == .on }
     private var present: [Device] { known.filter(here.contains) }
-    private var idle: [Device] { known.filter { held.contains($0) && !here.contains($0) } }
+    private var idle: [Device] { known.filter(isIdle) }
     private var away: [Device] { known.filter { !held.contains($0) && !here.contains($0) } }
 
     private func sentence(_ devices: [Device], _ place: String, capitalised: Bool) -> String {
@@ -143,6 +143,9 @@ final class Switcher: ObservableObject {
         if let level = battery[device] { return "Release the \(device.noun) (\(level)%)" }
         return "Release the \(device.noun)"
     }
+
+    /// Paired with this Mac but not connected. Such a device can be taken or released, so it gets both lines.
+    func isIdle(_ device: Device) -> Bool { held.contains(device) && !here.contains(device) }
 
     var isBusy: Bool { activity == .taking || activity == .releasing }
     var demoDevices: [Device] { known.isEmpty ? [.keyboard, .mouse] : known }

@@ -148,7 +148,8 @@ final class HUDController {
     private var generation = 0
     private var pending: (HUDPhase, [Device])?
     var onTap: ((HUDPhase) -> Void)?
-    /// Set when the star invitation has fallen due. It follows the next arrival the user actually sees.
+    /// Set when the star invitation has fallen due. It follows the next arrival the user actually sees, and
+    /// stays set until the invitation itself is on screen.
     var inviteAfterArrival = false
 
     init() {
@@ -185,6 +186,7 @@ final class HUDController {
             pending = phase == .released ? nil : (phase, devices)
             return
         }
+        if phase == .starAsk { inviteAfterArrival = false }
         generation += 1
         let token = generation
         let wasShown = model.shown
@@ -224,7 +226,6 @@ final class HUDController {
             after(base + 2.3, token) {
                 self.hide(token)
                 guard self.inviteAfterArrival else { return }
-                self.inviteAfterArrival = false
                 self.after(0.6, token) { self.show(.starAsk, devices) }
             }
 

@@ -252,6 +252,14 @@ enum Bluetooth {
         case .absent: break
         }
         func cutoff(_ seconds: TimeInterval) -> Date { min(deadline, Date().addingTimeInterval(seconds)) }
+        // A pairing this Mac still holds may simply work: the device was asleep or out of range. It is tried
+        // before anything is removed, so a take does not throw away a pairing it could have used.
+        if links(until: cutoff(5))?[address]?.paired == true {
+            _ = change(["--connect", address], ticket: ticket, until: cutoff(10))
+            Thread.sleep(forTimeInterval: 1)
+            if connection(address, until: deadline) == .connected { return .connected }
+            log("take \(device.noun): the pairing held here did not connect, pairing again")
+        }
         // A stale record from the last visit blocks a fresh pairing.
         _ = change(["--unpair", address], ticket: ticket, until: cutoff(5))
         Thread.sleep(forTimeInterval: 1)
