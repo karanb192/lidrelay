@@ -87,22 +87,22 @@ enum Bluetooth {
     private static var suspended = false
     private static var epoch = 0
 
-    /// Goes up every time sleep starts. Work that began under an older number may never start another
-    /// helper, even after wake, so a take that sleep cut off cannot pair a device that was just released.
-    static var currentEpoch: Int {
+    /// Sleep is starting: stop every helper in flight and refuse new ones. `epoch` is the gate's new epoch;
+    /// a helper call that carries an older one is refused for good, even after wake.
+    static func suspend(epoch newEpoch: Int) {
         lock.lock()
-        defer { lock.unlock() }
-        return epoch
-    }
-
-    /// Sleep is starting: stop every helper in flight and refuse new ones.
-    static func suspend() {
-        lock.lock()
-        epoch += 1
+        epoch = newEpoch
         suspended = true
         let stopping = running
         lock.unlock()
         stopping.forEach { $0.terminate() }
+    }
+
+    /// Whether work begun in this epoch may still start a helper.
+    static func isLive(_ ticket: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !suspended && ticket == epoch
     }
 
     static func resume() {
@@ -112,18 +112,20 @@ enum Bluetooth {
     }
 
     /// Runs a tool and returns its output, or `.failed` if it cannot start, exits non-zero, or is not done by the deadline.
+    /// The text is returned even on failure, so a caller can read what a tool said before it was stopped.
     /// - Parameters:
-    ///   - epoch: when given, the tool only starts if no sleep has begun since that epoch was read.
-    ///   - input: text for the tool's standard input; without it the tool reads end-of-file.
+    ///   - epoch: when given, the tool only starts if no sleep has begun since that epoch.
+    ///   - interactive: the tool's standard input stays open and silent, and its error text is captured.
+    ///     A tool that asks a question then waits until the deadline instead of reading end-of-file.
     static func run(_ path: String, _ args: [String], until deadline: Date, epoch required: Int? = nil,
-                    evenIfSuspended: Bool = false, input: String? = nil) -> Output {
+                    evenIfSuspended: Bool = false, interactive: Bool = false) -> Output {
         guard deadline > Date() else { return .failed }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = args
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
+        process.standardError = interactive ? pipe : FileHandle.nullDevice
         let stdin = Pipe()
         process.standardInput = stdin
 
@@ -142,10 +144,9 @@ enum Bluetooth {
             lock.lock()
             running.removeAll { $0 === process }
             lock.unlock()
+            try? stdin.fileHandleForWriting.close()
         }
-
-        if let input { try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8)) }
-        try? stdin.fileHandleForWriting.close()
+        if !interactive { try? stdin.fileHandleForWriting.close() }
 
         // Drain the pipe while the tool runs: a tool that fills the pipe buffer never exits otherwise.
         var data = Data()
@@ -154,28 +155,26 @@ enum Bluetooth {
             data = pipe.fileHandleForReading.readDataToEndOfFile()
             read.signal()
         }
-        if read.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow)) == .timedOut {
-            process.terminate()
-            return .failed
-        }
+        var finished = read.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow)) == .success
         // A tool can close its output and still not exit, so the exit is held to the same deadline.
-        while process.isRunning {
-            if Date() >= deadline {
-                process.terminate()
-                return .failed
-            }
-            usleep(5_000)
+        while finished, process.isRunning {
+            if Date() >= deadline { finished = false } else { usleep(5_000) }
+        }
+        if !finished {
+            process.terminate()
+            // Ending the tool closes its output, so whatever it wrote can still be collected.
+            guard read.wait(timeout: .now() + 1) == .success else { return .failed }
         }
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return Output(ok: process.terminationStatus == 0, text: text)
+        return Output(ok: finished && process.terminationStatus == 0, text: text)
     }
 
     /// The one door to the Bluetooth helper. It stays shut until macOS has granted access, because a helper
     /// started before that hangs on the permission question.
     static func blueutil(_ args: [String], until deadline: Date, epoch: Int? = nil,
-                         evenIfSuspended: Bool = false, input: String? = nil) -> Output {
+                         evenIfSuspended: Bool = false, interactive: Bool = false) -> Output {
         guard let tool, access == .allowed else { return .failed }
-        return run(tool, args, until: deadline, epoch: epoch, evenIfSuspended: evenIfSuspended, input: input)
+        return run(tool, args, until: deadline, epoch: epoch, evenIfSuspended: evenIfSuspended, interactive: interactive)
     }
 
     static func blueutil(_ args: [String], timeout: TimeInterval) -> Output {
@@ -313,27 +312,43 @@ enum Bluetooth {
         return ReleaseReport(stillHeld: held, verified: true)
     }
 
-    static func isHere(_ device: Device, epoch: Int, until deadline: Date) -> Bool {
-        guard let address = device.address else { return false }
-        let out = blueutil(["--is-connected", normalise(address)], until: min(deadline, Date().addingTimeInterval(5)), epoch: epoch)
-        return out.ok && out.text == "1"
+    enum Connection { case connected, absent, unknown }
+
+    private static func connection(_ address: String, epoch: Int, until deadline: Date) -> Connection {
+        let out = blueutil(["--is-connected", address], until: min(deadline, Date().addingTimeInterval(5)), epoch: epoch)
+        guard out.ok else { return .unknown }
+        return out.text == "1" ? .connected : .absent
+    }
+
+    enum Attempt {
+        case connected, failed
+        /// The device asked for a PIN or a number to be confirmed. This app never answers that for the user.
+        case asksForCode
     }
 
     /// One try at pairing and connecting a device. Every helper call is tied to the epoch the take began in.
-    static func attempt(_ device: Device, epoch: Int, until deadline: Date) -> Bool {
-        guard let address = device.address.map(normalise) else { return false }
-        func step(_ args: [String], _ seconds: TimeInterval, input: String? = nil) {
-            _ = blueutil(args, until: min(deadline, Date().addingTimeInterval(seconds)), epoch: epoch, input: input)
+    static func attempt(_ device: Device, epoch: Int, until deadline: Date) -> Attempt {
+        guard let address = device.address.map(normalise) else { return .failed }
+        // Looked up fresh on every try: the device may have come back by itself since the take began, and
+        // the unpair below would cut a working device off. No answer means nothing is touched.
+        switch connection(address, epoch: epoch, until: deadline) {
+        case .connected: return .connected
+        case .unknown: return .failed
+        case .absent: break
         }
+        func cutoff(_ seconds: TimeInterval) -> Date { min(deadline, Date().addingTimeInterval(seconds)) }
         // A stale record from the last visit blocks a fresh pairing.
-        step(["--unpair", address], 5)
+        _ = blueutil(["--unpair", address], until: cutoff(5), epoch: epoch)
         Thread.sleep(forTimeInterval: 1)
-        // The helper asks "does the device show this number?" on its standard input. A keyboard or mouse has
-        // no display to compare with, and macOS's own pairing accepts for such devices, so the answer is yes.
-        step(["--pair", address], 15, input: "yes\n")
-        step(["--connect", address], 10)
+        let pairing = blueutil(["--pair", address], until: cutoff(15), epoch: epoch, interactive: true)
+        let asked = ["pin code", "display number", "input pin", "input passkey"]
+        if asked.contains(where: pairing.text.lowercased().contains) {
+            log("take \(device.noun): the device asked for a code, which LidRelay does not answer")
+            return .asksForCode
+        }
+        _ = blueutil(["--connect", address], until: cutoff(10), epoch: epoch)
         Thread.sleep(forTimeInterval: 1)
-        return isHere(device, epoch: epoch, until: deadline)
+        return connection(address, epoch: epoch, until: deadline) == .connected ? .connected : .failed
     }
 
     static func batteryLevels() -> [Device: Int] {

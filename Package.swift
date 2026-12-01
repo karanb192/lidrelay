@@ -4,5 +4,9 @@ import PackageDescription
 let package = Package(
     name: "LidRelay",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "LidRelay")]
+    targets: [
+        .target(name: "LidRelayCore"),
+        .executableTarget(name: "LidRelay", dependencies: ["LidRelayCore"]),
+        .testTarget(name: "LidRelayCoreTests", dependencies: ["LidRelayCore"]),
+    ]
 )

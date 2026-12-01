@@ -13,6 +13,7 @@ enum Render {
             ("taking", .taking, pair),
             ("released", .released, pair),
             ("failed", .failed, pair),
+            ("asks-for-code", .asksForCode, [.keyboard]),
             ("release-failed", .releaseFailed, pair),
             ("release-unverified", .releaseUnverified, pair),
             ("bluetooth-off", .bluetoothOff, pair),

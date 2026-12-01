@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import LidRelayCore
 import ServiceManagement
 
 enum Activity: Equatable {
@@ -51,8 +52,8 @@ final class Switcher: ObservableObject {
     private var timer: Timer?
     private var ticks = 0
     private var refreshing = false
-    private var wakePending = false
-    private var sleeps = 0
+    /// Who may start Bluetooth work, and when. Only touched on the main thread.
+    private var gate = Gate()
 
     private init() {
         UserDefaults.standard.register(defaults: ["releaseOnSleep": true, "takeOnWake": true])
@@ -182,17 +183,12 @@ final class Switcher: ObservableObject {
     /// Ends an operation, then runs a wake that arrived while it was busy.
     private func finish(_ result: Activity) {
         activity = result
-        if wakePending {
-            wakePending = false
-            wake()
-        }
+        if gate.end() { wake() }
     }
 
     func take(_ devices: [Device]) {
-        guard !isBusy, !devices.isEmpty else { return }
+        guard !devices.isEmpty, let epoch = gate.begin() else { return }
         activity = .taking
-        let sleepsBefore = sleeps
-        let epoch = Bluetooth.currentEpoch
         work.async {
             let before = Self.read(battery: false)
             guard before.radio == .on else {
@@ -216,23 +212,35 @@ final class Switcher: ObservableObject {
             // Every device gets a try in each round, so one that never answers cannot starve the others.
             let deadline = Date().addingTimeInterval(min(110, 35 * Double(missing.count)))
             var failed = missing
+            var asking: [Device] = []
             var round = 0
-            while !failed.isEmpty, Date() < deadline, Bluetooth.currentEpoch == epoch {
+            while !failed.isEmpty, Date() < deadline, Bluetooth.isLive(epoch) {
                 round += 1
                 if round > 1 { Thread.sleep(forTimeInterval: 2) }
-                failed = failed.filter { !Bluetooth.attempt($0, epoch: epoch, until: deadline) }
+                failed = failed.filter { device in
+                    switch Bluetooth.attempt(device, epoch: epoch, until: deadline) {
+                    case .connected: return false
+                    case .failed: return true
+                    case .asksForCode:
+                        asking.append(device)
+                        return false
+                    }
+                }
             }
-            log("take: \(Device.list(missing)), round \(round), " + (failed.isEmpty ? "all connected" : "not connected: \(Device.list(failed))"))
+            log("take: \(Device.list(missing)), round \(round), " + (failed.isEmpty && asking.isEmpty ? "all connected" : "not connected: \(Device.list(failed + asking))"))
             let state = Self.read(battery: true)
             DispatchQueue.main.async {
-                if self.sleeps != sleepsBefore {
+                if !self.gate.isCurrent(epoch) {
                     // Sleep cut in and released everything; the next wake starts again.
                     self.hud.dismiss()
                     self.finish(.idle)
                     return
                 }
                 self.apply(state)
-                if failed.isEmpty {
+                if !asking.isEmpty {
+                    self.hud.show(.asksForCode, asking)
+                    self.finish(.failed)
+                } else if failed.isEmpty {
                     self.hud.show(.arrived, missing)
                     self.finish(.idle)
                 } else {
@@ -244,7 +252,7 @@ final class Switcher: ObservableObject {
     }
 
     func release(_ devices: [Device]) {
-        guard !isBusy, !devices.isEmpty else { return }
+        guard !devices.isEmpty, gate.begin() != nil else { return }
         activity = .releasing
         work.async {
             let report = Bluetooth.release(devices, until: Date().addingTimeInterval(12))
@@ -267,7 +275,7 @@ final class Switcher: ObservableObject {
     }
 
     func turnBluetoothOn(thenTake: Bool) {
-        guard !isBusy else { return }
+        guard let epoch = gate.begin() else { return }
         work.async {
             Bluetooth.turnOn()
             // Devices this Mac still holds reconnect by themselves once the radio is back.
@@ -276,7 +284,10 @@ final class Switcher: ObservableObject {
             log("bluetooth turned on: \(state.radio == .on)")
             DispatchQueue.main.async {
                 self.apply(state)
-                if thenTake, state.radio == .on { self.take(self.known) }
+                // A sleep since the click makes the follow-up take stale: the Mac released on the way down.
+                let follow = thenTake && state.radio == .on && self.gate.isCurrent(epoch)
+                self.finish(self.activity)
+                if follow { self.take(self.known) }
             }
         }
     }
@@ -286,9 +297,9 @@ final class Switcher: ObservableObject {
     private func releaseForSleep() {
         guard releaseOnSleep, !known.isEmpty, Bluetooth.access == .allowed else { return }
         let started = Date()
-        sleeps += 1
-        // A take in flight would pair the device again after the release, so stop it first.
-        Bluetooth.suspend()
+        // A take in flight, or a wake queued behind it, would pair the device again after the release.
+        gate.sleep()
+        Bluetooth.suspend(epoch: gate.epoch)
         let devices = known
         let report = Bluetooth.release(devices, until: started.addingTimeInterval(12), evenIfSuspended: true)
         log(String(format: "sleep: %@ in %.2f s", Self.describe(report, of: devices), Date().timeIntervalSince(started)))
@@ -311,11 +322,7 @@ final class Switcher: ObservableObject {
         Bluetooth.resume()
         log("screen wake: takeOnWake=\(takeOnWake)")
         guard takeOnWake, !known.isEmpty else { return refresh() }
-        guard !isBusy else {
-            wakePending = true
-            return
-        }
-        take(known)
+        if gate.wake() { take(known) }
     }
 
     // MARK: State
@@ -372,7 +379,7 @@ final class Switcher: ObservableObject {
 
     private func refresh() {
         // One refresh at a time: a slow helper must not let them pile up behind each other.
-        guard !isBusy, !refreshing else { return }
+        guard !gate.isBusy, !refreshing else { return }
         refreshing = true
         // Once a minute: pick up a newly connected device, and read the batteries.
         let slow = ticks % 12 == 0
@@ -382,7 +389,7 @@ final class Switcher: ObservableObject {
             let state = Self.read(battery: slow)
             DispatchQueue.main.async {
                 self.refreshing = false
-                guard !self.isBusy else { return }
+                guard !self.gate.isBusy else { return }
                 self.apply(state)
                 if self.activity == .failed, !state.here.isEmpty { self.activity = .idle }
             }
