@@ -63,7 +63,7 @@ final class Switcher: ObservableObject {
 
     func start() {
         power.onWillSleep = { [weak self] in self?.releaseForSleep() }
-        power.onDidWake = { Bluetooth.resume() }
+        power.onDidWake = { Bluetooth.runner.resume() }
         power.onScreenWake = { [weak self] in self?.wake() }
         power.start()
         canReleaseOnSleep = power.isWatchingSleep
@@ -187,7 +187,7 @@ final class Switcher: ObservableObject {
     }
 
     func take(_ devices: [Device]) {
-        guard !devices.isEmpty, let epoch = gate.begin() else { return }
+        guard !devices.isEmpty, let ticket = gate.begin() else { return }
         activity = .taking
         work.async {
             let before = Self.read(battery: false)
@@ -214,11 +214,11 @@ final class Switcher: ObservableObject {
             var failed = missing
             var asking: [Device] = []
             var round = 0
-            while !failed.isEmpty, Date() < deadline, Bluetooth.isLive(epoch) {
+            while !failed.isEmpty, Date() < deadline, Bluetooth.runner.isLive(ticket) {
                 round += 1
                 if round > 1 { Thread.sleep(forTimeInterval: 2) }
                 failed = failed.filter { device in
-                    switch Bluetooth.attempt(device, epoch: epoch, until: deadline) {
+                    switch Bluetooth.attempt(device, ticket: ticket, until: deadline) {
                     case .connected: return false
                     case .failed: return true
                     case .asksForCode:
@@ -230,8 +230,8 @@ final class Switcher: ObservableObject {
             log("take: \(Device.list(missing)), round \(round), " + (failed.isEmpty && asking.isEmpty ? "all connected" : "not connected: \(Device.list(failed + asking))"))
             let state = Self.read(battery: true)
             DispatchQueue.main.async {
-                if !self.gate.isCurrent(epoch) {
-                    // Sleep cut in and released everything; the next wake starts again.
+                if !self.gate.isCurrent(ticket) {
+                    // Sleep cut in; the next wake starts again.
                     self.hud.dismiss()
                     self.finish(.idle)
                     return
@@ -252,13 +252,18 @@ final class Switcher: ObservableObject {
     }
 
     func release(_ devices: [Device]) {
-        guard !devices.isEmpty, gate.begin() != nil else { return }
+        guard !devices.isEmpty, let ticket = gate.begin() else { return }
         activity = .releasing
         work.async {
-            let report = Bluetooth.release(devices, until: Date().addingTimeInterval(12))
+            let report = Bluetooth.release(devices, ticket: ticket, until: Date().addingTimeInterval(12))
             let state = Self.read(battery: false)
             log("release: \(Self.describe(report, of: devices))")
             DispatchQueue.main.async {
+                if !self.gate.isCurrent(ticket) {
+                    // Sleep cut in. What it did is in its own log line; this stale result is not shown.
+                    self.finish(.idle)
+                    return
+                }
                 self.apply(state)
                 if !report.verified {
                     self.hud.show(.releaseUnverified, devices)
@@ -275,9 +280,9 @@ final class Switcher: ObservableObject {
     }
 
     func turnBluetoothOn(thenTake: Bool) {
-        guard let epoch = gate.begin() else { return }
+        guard let ticket = gate.begin() else { return }
         work.async {
-            Bluetooth.turnOn()
+            Bluetooth.turnOn(ticket: ticket)
             // Devices this Mac still holds reconnect by themselves once the radio is back.
             Thread.sleep(forTimeInterval: 4)
             let state = Self.read(battery: true)
@@ -285,7 +290,7 @@ final class Switcher: ObservableObject {
             DispatchQueue.main.async {
                 self.apply(state)
                 // A sleep since the click makes the follow-up take stale: the Mac released on the way down.
-                let follow = thenTake && state.radio == .on && self.gate.isCurrent(epoch)
+                let follow = thenTake && state.radio == .on && self.gate.isCurrent(ticket)
                 self.finish(self.activity)
                 if follow { self.take(self.known) }
             }
@@ -295,13 +300,14 @@ final class Switcher: ObservableObject {
     /// Runs inside the sleep notice, before macOS is allowed to sleep. macOS waits about 30 seconds for the
     /// acknowledgement; everything here, the check included, ends by one 12 second cutoff.
     private func releaseForSleep() {
-        guard releaseOnSleep, !known.isEmpty, Bluetooth.access == .allowed else { return }
         let started = Date()
-        // A take in flight, or a wake queued behind it, would pair the device again after the release.
+        // Every sleep ends the era, whatever the settings say: a take in flight, a wake queued behind it or a
+        // release still waiting for its turn must not act once the Mac has been asleep.
         gate.sleep()
-        Bluetooth.suspend(epoch: gate.epoch)
+        Bluetooth.runner.suspend(epoch: gate.epoch)
+        guard releaseOnSleep, !known.isEmpty, Bluetooth.access == .allowed else { return }
         let devices = known
-        let report = Bluetooth.release(devices, until: started.addingTimeInterval(12), evenIfSuspended: true)
+        let report = Bluetooth.release(devices, ticket: gate.epoch, until: started.addingTimeInterval(12), duringSleep: true)
         log(String(format: "sleep: %@ in %.2f s", Self.describe(report, of: devices), Date().timeIntervalSince(started)))
         // An unchecked release says nothing about the devices, so the last known state stays.
         guard report.verified else { return }
@@ -319,7 +325,7 @@ final class Switcher: ObservableObject {
     }
 
     private func wake() {
-        Bluetooth.resume()
+        Bluetooth.runner.resume()
         log("screen wake: takeOnWake=\(takeOnWake)")
         guard takeOnWake, !known.isEmpty else { return refresh() }
         if gate.wake() { take(known) }
