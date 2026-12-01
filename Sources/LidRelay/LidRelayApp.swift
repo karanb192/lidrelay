@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+enum Project {
+    static let page = URL(string: "https://github.com/karanb192/lidrelay")!
+}
+
 struct LidRelayApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var switcher = Switcher.shared
@@ -10,6 +14,10 @@ struct LidRelayApp: App {
             Text(switcher.statusLine)
             if switcher.showsPrimary {
                 Button(switcher.primaryLabel) { switcher.toggle() }
+                    .disabled(switcher.isBusy)
+            }
+            if switcher.offersRelease {
+                Button("Release to the other Mac") { switcher.release(switcher.known) }
                     .disabled(switcher.isBusy)
             }
             if switcher.bluetoothOn, switcher.known.count > 1 {
@@ -38,6 +46,7 @@ struct LidRelayApp: App {
                 Button("Find connected devices") { switcher.findDevices() }
             }
             Button("Play the arrival animation") { switcher.hud.show(.arrived, switcher.demoDevices) }
+            Button("LidRelay on GitHub") { NSWorkspace.shared.open(Project.page) }
             Button("Quit LidRelay") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
         } label: {
