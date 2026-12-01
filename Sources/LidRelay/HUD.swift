@@ -182,8 +182,9 @@ final class HUDController {
 
     func show(_ phase: HUDPhase, _ devices: [Device]) {
         if screenIsLocked {
-            // Nothing can draw over the lock screen, so the result waits for the unlock.
-            pending = phase == .released ? nil : (phase, devices)
+            // Nothing can draw over the lock screen, so the result waits for the unlock. The star request
+            // does not wait: it would displace a result that does, so it follows a later arrival instead.
+            if phase != .starAsk { pending = phase == .released ? nil : (phase, devices) }
             return
         }
         if phase == .starAsk { inviteAfterArrival = false }
