@@ -19,6 +19,7 @@ enum Render {
             ("bluetooth-off", .bluetoothOff, pair),
             ("arrived-mouse", .arrived, [.mouse]),
             ("arrived-trackpad", .arrived, [.keyboard, .trackpad]),
+            ("star-ask", .starAsk, pair),
         ]
         try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         for (name, phase, devices) in cases {

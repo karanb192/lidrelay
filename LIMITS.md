@@ -8,7 +8,7 @@ LidRelay releases inside the notice macOS sends before sleep. A Mac that loses p
 
 ## A closed lid is not always sleep
 
-With an external display and power attached, a MacBook stays awake with its lid closed. No sleep, no release. Use the menu or Control-Option-Command-K before you switch.
+With an external display and power attached, a MacBook stays awake with its lid closed. No sleep, no release. Click "Release to the other Mac" in the menu before you switch.
 
 ## The Mac you open cannot take by force
 
@@ -34,6 +34,10 @@ Only keyboards, mice and trackpads that report Apple as their vendor are enrolle
 
 Removing a pairing has no public macOS API. LidRelay does it through [blueutil](https://github.com/toy/blueutil), which calls a private method, so a macOS update can break it.
 
+## One request for a star
+
+After the fifth arrival on a Mac, LidRelay shows one line that asks for a star on GitHub. Click it to open the page, or leave it and it goes away after 9 seconds. It shows once for each user account on a Mac. Deleting the app's preferences starts the count again. If you quit LidRelay before the line appears, it may never show.
+
 ## What the tests cover
 
-The ordering rules are covered by unit tests in `Tests/LidRelayCoreTests`. Nothing started before a sleep may change a pairing after it, a wake queued behind an interrupted take does not replay, and every tool call ends by its deadline. The Bluetooth behaviour itself needs real hardware, and the [Status](README.md#status) table says what has been tried.
+The ordering rules are covered by unit tests in `Tests/LidRelayCoreTests`. Nothing started before a sleep may change a pairing after it, a wake queued behind an interrupted take does not replay, every tool call ends by its deadline, and the star request falls due once. The Bluetooth behaviour itself needs real hardware, and the [Status](README.md#status) table says what has been tried.

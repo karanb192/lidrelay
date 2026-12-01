@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 enum HUDPhase {
-    case taking, arrived, released, failed, asksForCode, releaseFailed, releaseUnverified, bluetoothOff
+    case taking, arrived, released, failed, asksForCode, releaseFailed, releaseUnverified, bluetoothOff, starAsk
 
-    var needsAttention: Bool { self != .taking && self != .arrived && self != .released }
+    var needsAttention: Bool { self != .taking && self != .arrived && self != .released && self != .starAsk }
+    var takesClicks: Bool { needsAttention || self == .starAsk }
 }
 
 struct HUDMetrics {
@@ -65,6 +66,7 @@ struct HUDView: View {
         case .releaseFailed: return "Couldn't release your \(names)"
         case .releaseUnverified: return "Couldn't confirm the release"
         case .bluetoothOff: return "Bluetooth is off on this Mac"
+        case .starAsk: return "If LidRelay saves you the cable, star it on GitHub"
         }
     }
 
@@ -76,6 +78,7 @@ struct HUDView: View {
         case .asksForCode: return "LidRelay never answers that for you. Pair \(model.devices.count > 1 ? "them" : "it") once in Bluetooth settings on this Mac."
         case .releaseUnverified: return "Bluetooth did not answer. Open the menu to see where your \(Device.list(model.devices)) \(model.devices.count > 1 ? "are" : "is")."
         case .bluetoothOff: return "Click here to turn it on and bring your \(Device.list(model.devices)) over."
+        case .starAsk: return "A star helps the next person with two Macs find it. Click to open. This shows once."
         default: return nil
         }
     }
@@ -93,9 +96,15 @@ struct HUDView: View {
                     .foregroundStyle(Color(red: 1, green: 0.74, blue: 0.29))
             }
             HStack(spacing: 7) {
-                if model.devices.contains(.keyboard) { KeyboardGlyph(litRows: model.litRows) }
-                if model.devices.contains(.mouse) { MouseGlyph(lit: model.mouseLit) }
-                if model.devices.contains(.trackpad) { TrackpadGlyph(lit: model.mouseLit) }
+                if model.phase == .starAsk {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white)
+                } else {
+                    if model.devices.contains(.keyboard) { KeyboardGlyph(litRows: model.litRows) }
+                    if model.devices.contains(.mouse) { MouseGlyph(lit: model.mouseLit) }
+                    if model.devices.contains(.trackpad) { TrackpadGlyph(lit: model.mouseLit) }
+                }
             }
             .opacity(model.breathing && pulse ? 0.4 : 1)
             .offset(x: model.glyphsIn ? 0 : 26)
@@ -139,6 +148,9 @@ final class HUDController {
     private var generation = 0
     private var pending: (HUDPhase, [Device])?
     var onTap: ((HUDPhase) -> Void)?
+    /// Set when the star invitation has fallen due. It follows the next arrival the user actually sees, and
+    /// stays set until the invitation itself is on screen.
+    var inviteAfterArrival = false
 
     init() {
         DistributedNotificationCenter.default().addObserver(
@@ -170,15 +182,17 @@ final class HUDController {
 
     func show(_ phase: HUDPhase, _ devices: [Device]) {
         if screenIsLocked {
-            // Nothing can draw over the lock screen, so the result waits for the unlock.
-            pending = phase == .released ? nil : (phase, devices)
+            // Nothing can draw over the lock screen, so the result waits for the unlock. The star request
+            // does not wait: it would displace a result that does, so it follows a later arrival instead.
+            if phase != .starAsk { pending = phase == .released ? nil : (phase, devices) }
             return
         }
+        if phase == .starAsk { inviteAfterArrival = false }
         generation += 1
         let token = generation
         let wasShown = model.shown
         place()
-        panel?.ignoresMouseEvents = !phase.needsAttention
+        panel?.ignoresMouseEvents = !phase.takesClicks
         panel?.orderFrontRegardless()
 
         model.phase = phase
@@ -210,7 +224,11 @@ final class HUDController {
             }
             after(base + 0.26, token) { withAnimation(.easeOut(duration: 0.18)) { m.mouseLit = true } }
             after(base, token) { withAnimation(.easeOut(duration: 0.25)) { m.textIn = true } }
-            after(base + 2.3, token) { self.hide(token) }
+            after(base + 2.3, token) {
+                self.hide(token)
+                guard self.inviteAfterArrival else { return }
+                self.after(0.6, token) { self.show(.starAsk, devices) }
+            }
 
         case .released:
             m.breathing = false
@@ -228,7 +246,7 @@ final class HUDController {
             }
             after(1.7, token) { self.hide(token) }
 
-        case .failed, .asksForCode, .releaseFailed, .releaseUnverified, .bluetoothOff:
+        case .failed, .asksForCode, .releaseFailed, .releaseUnverified, .bluetoothOff, .starAsk:
             m.breathing = false
             m.litRows = 0
             m.mouseLit = false

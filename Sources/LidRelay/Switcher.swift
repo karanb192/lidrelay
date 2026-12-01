@@ -54,6 +54,10 @@ final class Switcher: ObservableObject {
     private var refreshing = false
     /// Who may start Bluetooth work, and when. Only touched on the main thread.
     private var gate = Gate()
+    private var invitation = StarInvitation(
+        arrivals: UserDefaults.standard.integer(forKey: "arrivals"),
+        invited: UserDefaults.standard.bool(forKey: "starInvited")
+    )
 
     private init() {
         UserDefaults.standard.register(defaults: ["releaseOnSleep": true, "takeOnWake": true])
@@ -68,7 +72,11 @@ final class Switcher: ObservableObject {
         power.start()
         canReleaseOnSleep = power.isWatchingSleep
         hud.onTap = { [weak self] phase in
-            if phase == .bluetoothOff { self?.turnBluetoothOn(thenTake: true) }
+            switch phase {
+            case .bluetoothOff: self?.turnBluetoothOn(thenTake: true)
+            case .starAsk: NSWorkspace.shared.open(Project.page)
+            default: break
+            }
         }
         hotKey = HotKey { [weak self] in self?.toggle() }
         if Bluetooth.access == .undetermined {
@@ -83,7 +91,7 @@ final class Switcher: ObservableObject {
 
     var bluetoothOn: Bool { radio == .on }
     private var present: [Device] { known.filter(here.contains) }
-    private var idle: [Device] { known.filter { held.contains($0) && !here.contains($0) } }
+    private var idle: [Device] { known.filter(isIdle) }
     private var away: [Device] { known.filter { !held.contains($0) && !here.contains($0) } }
 
     private func sentence(_ devices: [Device], _ place: String, capitalised: Bool) -> String {
@@ -123,15 +131,21 @@ final class Switcher: ObservableObject {
         switch activity {
         case .taking: return "Taking…"
         case .releasing: return "Releasing…"
-        default: return held.isEmpty && here.isEmpty ? "Take to this Mac" : "Release to the other Mac"
+        default: return here.isEmpty ? "Take to this Mac" : "Release to the other Mac"
         }
     }
 
+    /// Nothing is connected, yet this Mac still holds a pairing. The first line takes, so releasing gets a line of its own.
+    var offersRelease: Bool { radio == .on && here.isEmpty && !held.isEmpty }
+
     func label(for device: Device) -> String {
-        guard here.contains(device) || held.contains(device) else { return "Take the \(device.noun)" }
+        guard here.contains(device) else { return "Take the \(device.noun)" }
         if let level = battery[device] { return "Release the \(device.noun) (\(level)%)" }
         return "Release the \(device.noun)"
     }
+
+    /// Paired with this Mac but not connected. Such a device can be taken or released, so it gets both lines.
+    func isIdle(_ device: Device) -> Bool { held.contains(device) && !here.contains(device) }
 
     var isBusy: Bool { activity == .taking || activity == .releasing }
     var demoDevices: [Device] { known.isEmpty ? [.keyboard, .mouse] : known }
@@ -145,11 +159,11 @@ final class Switcher: ObservableObject {
         case .unknown: return
         case .on: break
         }
-        if held.isEmpty && here.isEmpty { take(known) } else { release(known) }
+        if here.isEmpty { take(known) } else { release(known) }
     }
 
     func toggle(_ device: Device) {
-        if here.contains(device) || held.contains(device) { release([device]) } else { take([device]) }
+        if here.contains(device) { release([device]) } else { take([device]) }
     }
 
     /// Queued behind any release or take, so an operation never sees its device vanish half way.
@@ -178,6 +192,14 @@ final class Switcher: ObservableObject {
         } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    /// The invitation is recorded before it is shown, so it can be lost but never shown twice.
+    private func countArrival() {
+        let due = invitation.arrival()
+        UserDefaults.standard.set(invitation.arrivals, forKey: "arrivals")
+        UserDefaults.standard.set(invitation.invited, forKey: "starInvited")
+        if due { hud.inviteAfterArrival = true }
     }
 
     /// Ends an operation, then runs a wake that arrived while it was busy.
@@ -241,6 +263,7 @@ final class Switcher: ObservableObject {
                     self.hud.show(.asksForCode, asking)
                     self.finish(.failed)
                 } else if failed.isEmpty {
+                    self.countArrival()
                     self.hud.show(.arrived, missing)
                     self.finish(.idle)
                 } else {
