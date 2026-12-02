@@ -31,7 +31,13 @@ LidRelay learns your devices itself. The first time an Apple keyboard, mouse or 
 
 ## Install
 
-Download the zip from [Releases](https://github.com/karanb192/lidrelay/releases), unzip it and drag LidRelay to Applications. The build is signed and notarized by Apple, runs on Apple silicon and Intel, and needs macOS 14 or later.
+With Homebrew
+
+```sh
+brew install --cask karanb192/tap/lidrelay
+```
+
+Or download the zip from [Releases](https://github.com/karanb192/lidrelay/releases), unzip it and drag LidRelay to Applications. Both give you the same build. It is signed and notarized by Apple, runs on Apple silicon and Intel, and needs macOS 14 or later.
 
 Then, on each Mac
 
