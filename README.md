@@ -2,7 +2,7 @@
 
 Switch a Magic Keyboard, Magic Mouse or Magic Trackpad between two Macs by closing one lid and opening the other. No cable, no trip to Bluetooth settings, no clicks.
 
-> Pre-release. A handover by hand works with a Magic Keyboard and a Magic Mouse. The lid doing it on its own is not tested yet. [Status](#status) has the full list.
+> Pre-release. A handover by hand worked with a Magic Keyboard and a Magic Mouse on version 0.1.0. The lid doing it on its own is not tested on hardware yet, and neither are the changes in 0.1.1. [Status](#status) has the full list.
 
 ![The arrival display, a black panel under the notch showing a keyboard and a mouse with the words "Keyboard and mouse are here"](docs/arrival.png)
 
@@ -54,7 +54,7 @@ open build/LidRelay.app
 
 ## Status
 
-The state on 1 December 2026, on macOS 27.2 with one Magic Keyboard and one Magic Mouse.
+Hardware results from 1 December 2026, with version 0.1.0 on macOS 27.2, one Magic Keyboard and one Magic Mouse. Version 0.1.1 changed how a take works and has not been through these yet.
 
 | What | State |
 |---|---|
@@ -64,6 +64,7 @@ The state on 1 December 2026, on macOS 27.2 with one Magic Keyboard and one Magi
 | Take when the screen wakes | Not tested yet. The wake trigger itself fires |
 | Touch ID on a Magic Keyboard after a switch | Not tested yet |
 | Magic Trackpad | Not tested yet |
+| What 0.1.1 changed. Take for a device paired here but not connected, a take through a pairing this Mac still holds, the star request | Unit tests cover when the star request falls due. Not tried on hardware yet |
 
 ## Limits
 
