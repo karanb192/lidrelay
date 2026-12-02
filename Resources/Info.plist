@@ -2,27 +2,27 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleDisplayName</key>
-	<string>LidRelay</string>
-	<key>CFBundleExecutable</key>
-	<string>LidRelay</string>
-	<key>CFBundleIdentifier</key>
-	<string>in.karanbansal.lidrelay</string>
-	<key>CFBundleName</key>
-	<string>LidRelay</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
-	<key>CFBundleShortVersionString</key>
-	<string>0.1.1</string>
-	<key>CFBundleVersion</key>
-	<string>2</string>
-	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
-	<key>LSUIElement</key>
-	<true/>
-	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>LidRelay brings your keyboard and mouse to this Mac and releases them when it sleeps.</string>
-	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026 Karan Bansal. MIT licence.</string>
+    <key>CFBundleName</key>
+    <string>LidRelay</string>
+    <key>CFBundleDisplayName</key>
+    <string>LidRelay</string>
+    <key>CFBundleIdentifier</key>
+    <string>in.karanbansal.lidrelay</string>
+    <key>CFBundleExecutable</key>
+    <string>LidRelay</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.1</string>
+    <key>CFBundleVersion</key>
+    <string>2</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>LidRelay brings your keyboard and mouse to this Mac and releases them when it sleeps.</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Karan Bansal. MIT licence.</string>
 </dict>
 </plist>
