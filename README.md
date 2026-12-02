@@ -4,9 +4,11 @@ Switch a Magic Keyboard, Magic Mouse or Magic Trackpad between two Macs by closi
 
 > Pre-release. A handover by hand worked with a Magic Keyboard and a Magic Mouse on version 0.1.0. The lid doing it on its own is not tested on hardware yet, and neither are the changes in 0.1.1. [Status](#status) has the full list.
 
-![The arrival display, a black panel under the notch showing a keyboard and a mouse with the words "Keyboard and mouse are here"](docs/arrival.png)
-
-*This image comes from `make render`, not from a screen capture.*
+<p align="center">
+  <img src="docs/arrival.png" width="440" alt="The arrival display, a black panel that drops from the notch, showing a keyboard and a mouse with the words Keyboard and mouse are here">
+  <br>
+  <em>This image comes from <code>make render</code>, not from a screen capture.</em>
+</p>
 
 ## The problem
 
