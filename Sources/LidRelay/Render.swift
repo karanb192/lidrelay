@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Draws the app's own HUD view off screen, one PNG per state, so the design can be checked without a pop-up.
 enum Render {
-    static func run(into directory: String) {
+    @MainActor static func run(into directory: String) {
         _ = NSApplication.shared
         guard let screen = NSScreen.main else { return }
         let metrics = HUDMetrics(screen: screen)
@@ -25,17 +25,13 @@ enum Render {
         for (name, phase, devices) in cases {
             let model = HUDModel()
             model.settle(phase, devices)
-            let view = HUDView(model: model, metrics: metrics)
-                .background(LinearGradient(colors: [Color(white: 0.72), Color(white: 0.5)], startPoint: .top, endPoint: .bottom))
-            let host = NSHostingView(rootView: view)
-            host.frame = NSRect(origin: .zero, size: metrics.canvas)
-            let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.contentView = host
-            host.layoutSubtreeIfNeeded()
-            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
-            host.cacheDisplay(in: host.bounds, to: rep)
+            // Four pixels to the point, so the image stays sharp when a README shows it large.
+            let renderer = ImageRenderer(content: HUDView(model: model, metrics: metrics))
+            renderer.scale = 4
+            guard let image = renderer.cgImage else { continue }
+            let rep = NSBitmapImageRep(cgImage: image)
             let url = URL(fileURLWithPath: directory).appendingPathComponent("\(name).png")
-            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+            try? (panelOnly(rep) ?? rep).representation(using: .png, properties: [:])?.write(to: url)
             print(url.path)
         }
         for (name, scale) in [("icons", CGFloat(2)), ("icons-large", CGFloat(8))] {
@@ -43,6 +39,22 @@ enum Render {
             try? iconSheet(scale: scale)?.representation(using: .png, properties: [:])?.write(to: url)
             print(url.path)
         }
+    }
+
+    /// The panel alone: the canvas around it is transparent, so the image is cut down to what was drawn.
+    private static func panelOnly(_ rep: NSBitmapImageRep) -> NSBitmapImageRep? {
+        guard let image = rep.cgImage, rep.hasAlpha else { return nil }
+        var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0 {
+                minX = min(minX, x); maxX = max(maxX, x)
+                minY = min(minY, y); maxY = max(maxY, y)
+            }
+        }
+        guard maxX >= minX, maxY >= minY,
+              let cut = image.cropping(to: CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1))
+        else { return nil }
+        return NSBitmapImageRep(cgImage: cut)
     }
 
     /// Every state of the menu bar mark on a light and a dark strip. A chart, not a capture of the menu bar.
