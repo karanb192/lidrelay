@@ -220,11 +220,16 @@ enum Bluetooth {
         }
         _ = group.wait(timeout: .now() + max(0, unpairCutoff.timeIntervalSinceNow))
         Thread.sleep(forTimeInterval: 0.5)
-        guard let links = links(until: cutoff, duringSleep: duringSleep) else {
-            return ReleaseReport(stillHeld: [], verified: false)
-        }
-        let held = targets.filter { links[$0.1]?.paired == true }.map(\.0)
-        return ReleaseReport(stillHeld: held, verified: true)
+        func held(_ links: [String: Link]) -> [Device] { targets.filter { links[$0.1]?.paired == true }.map(\.0) }
+        // macOS answers an unpair before the device leaves the list, so the first reading can still show a
+        // device that is already let go. A device counts as kept only if it is still listed a few seconds on.
+        let settled = Settle.read(
+            until: min(cutoff, Date().addingTimeInterval(4)), every: 0.4,
+            { links(until: cutoff, duringSleep: duringSleep) },
+            done: { held($0).isEmpty }
+        )
+        guard let settled else { return ReleaseReport(stillHeld: [], verified: false) }
+        return ReleaseReport(stillHeld: held(settled), verified: true)
     }
 
     enum Connection { case connected, absent, unknown }
