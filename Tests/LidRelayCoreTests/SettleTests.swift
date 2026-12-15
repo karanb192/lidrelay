@@ -68,7 +68,7 @@ final class SettleTests: XCTestCase {
         XCTAssertNil(settle([nil], seconds: 1))
     }
 
-    func testADeadlineAlreadyPassedStillReadsOnce() {
-        XCTAssertEqual(settle([["mouse"]], seconds: -1), ["mouse"])
+    func testADeadlineAlreadyPassedReadsNothing() {
+        XCTAssertNil(settle([["mouse"]], seconds: -1))
     }
 }
