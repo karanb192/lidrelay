@@ -230,7 +230,7 @@ final class Switcher: ObservableObject {
         work.async {
             let before = Self.read(battery: false)
             guard before.radio == .on else {
-                log("take: not tried, bluetooth=\(before.radio)")
+                log(Bluetooth.runner.isLive(ticket) ? "take: not tried, bluetooth=\(before.radio)" : "take: cut off by sleep before the first try")
                 DispatchQueue.main.async {
                     self.apply(before)
                     if before.radio == .off { self.hud.show(.bluetoothOff, devices) }
@@ -306,9 +306,11 @@ final class Switcher: ObservableObject {
         let heldBefore = heldIsKnown ? held : nil
         work.async {
             let report = Bluetooth.release(devices, ticket: ticket, until: Date().addingTimeInterval(12))
+            // Asked before the state is read again: a sleep that starts after the release is not a cut-off release.
+            let wasLive = Bluetooth.runner.isLive(ticket)
             let state = Self.read(battery: false)
             // A sleep that cut in stopped the unpairs part way, so the report describes the sleep's work, not this release.
-            log(Bluetooth.runner.isLive(ticket)
+            log(wasLive
                 ? "release: \(Self.describe(report, of: devices, heldBefore: heldBefore))"
                 : "release: cut off by sleep")
             DispatchQueue.main.async {
@@ -367,13 +369,17 @@ final class Switcher: ObservableObject {
         let report = Bluetooth.release(devices, ticket: gate.epoch, until: started.addingTimeInterval(12), duringSleep: true)
         log(String(format: "sleep: %@ in %.2f s", Self.describe(report, of: devices, heldBefore: heldBefore), Date().timeIntervalSince(started)))
         // An unchecked release says nothing about the devices, so the last known state stays.
-        guard report.verified else { return }
+        guard report.verified else {
+            // The unpairs ran, so the state from before no longer describes this Mac either.
+            heldIsKnown = false
+            return
+        }
         here = Set(report.stillHeld).intersection(here)
         held = Set(report.stillHeld)
     }
 
-    /// `heldBefore` is the pairing state this app last read, a few seconds old at most, so a Mac that held
-    /// nothing does not log a release. Nil when that state was never read or could not be: then the line says so.
+    /// `heldBefore` is the pairing state this app last read, so a Mac that held nothing does not log a release.
+    /// Nil when that state was never read or could not be: then the line says so.
     private static func describe(_ report: Bluetooth.ReleaseReport, of devices: [Device], heldBefore: Set<Device>?) -> String {
         guard report.verified else { return "asked to release \(Device.list(devices)), could not check the result" }
         let gone = devices.filter { !report.stillHeld.contains($0) }
