@@ -74,7 +74,8 @@ public final class HelperRunner {
         process.standardInput = stdin
 
         lock.lock()
-        if (suspended && !duringSleep) || (ticket != nil && ticket != epoch) {
+        // The deadline is looked at again here: waiting for the lock may have used it up.
+        if (suspended && !duringSleep) || (ticket != nil && ticket != epoch) || deadline <= Date() {
             lock.unlock()
             return .failed
         }

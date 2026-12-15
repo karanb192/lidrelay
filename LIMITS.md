@@ -40,4 +40,4 @@ After the fifth arrival on a Mac, LidRelay shows one line that asks for a star o
 
 ## What the tests cover
 
-The ordering rules are covered by unit tests in `Tests/LidRelayCoreTests`. Nothing started before a sleep may change a pairing after it, a wake queued behind an interrupted take does not replay, every tool call ends by its deadline, and the star request falls due once. The Bluetooth behaviour itself needs real hardware, and the [Status](README.md#status) table says what has been tried.
+The ordering rules are covered by unit tests in `Tests/LidRelayCoreTests`. Nothing started before a sleep may change a pairing after it, a wake queued behind an interrupted take does not replay, every tool call ends by its deadline, a release is read again before a device is called still paired, and the star request falls due once. The Bluetooth behaviour itself needs real hardware, and the [Status](README.md#status) table says what has been tried.
