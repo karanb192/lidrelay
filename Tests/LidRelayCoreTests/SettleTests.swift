@@ -42,8 +42,26 @@ final class SettleTests: XCTestCase {
         XCTAssertLessThanOrEqual(clock.time.timeIntervalSince1970, 2.001)
     }
 
-    func testAFailedReadingDoesNotEraseAnEarlierOne() {
-        XCTAssertEqual(settle([["keyboard"], nil], seconds: 1), ["keyboard"])
+    /// A device listed once, then no answer: nothing is known about now, so the result is "could not check".
+    func testAnEarlierReadingIsNotReportedOnceReadingFails() {
+        XCTAssertNil(settle([["keyboard"], nil], seconds: 1))
+    }
+
+    func testAReadingThatComesBackAfterAFailureCounts() {
+        XCTAssertEqual(settle([["keyboard"], nil, []]), [])
+    }
+
+    func testNothingIsReadAfterAWaitThatOverranTheDeadline() {
+        let clock = Clock()
+        var reads = 0
+        let result: Set<String>? = Settle.read(
+            until: clock.time.addingTimeInterval(1), every: 0.4,
+            now: { clock.time }, wait: { _ in clock.wait(5) },
+            { reads += 1; return ["keyboard"] },
+            done: { $0.isEmpty }
+        )
+        XCTAssertEqual(result, ["keyboard"])
+        XCTAssertEqual(reads, 1)
     }
 
     func testNoReadingAtAllIsNil() {
