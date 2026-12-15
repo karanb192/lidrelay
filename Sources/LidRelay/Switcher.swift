@@ -27,8 +27,18 @@ final class Switcher: ObservableObject {
     @Published private(set) var radio: Radio = .on
     @Published private(set) var activity: Activity = .idle
     @Published private(set) var canReleaseOnSleep = true
-    @Published var releaseOnSleep: Bool { didSet { UserDefaults.standard.set(releaseOnSleep, forKey: "releaseOnSleep") } }
-    @Published var takeOnWake: Bool { didSet { UserDefaults.standard.set(takeOnWake, forKey: "takeOnWake") } }
+    @Published var releaseOnSleep: Bool {
+        didSet {
+            UserDefaults.standard.set(releaseOnSleep, forKey: "releaseOnSleep")
+            log("setting: releaseOnSleep=\(releaseOnSleep)")
+        }
+    }
+    @Published var takeOnWake: Bool {
+        didSet {
+            UserDefaults.standard.set(takeOnWake, forKey: "takeOnWake")
+            log("setting: takeOnWake=\(takeOnWake)")
+        }
+    }
     @Published var opensAtLogin = SMAppService.mainApp.status == .enabled {
         didSet {
             guard opensAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
@@ -82,7 +92,8 @@ final class Switcher: ObservableObject {
         if Bluetooth.access == .undetermined {
             Bluetooth.requestAccess { [weak self] in self?.refresh() }
         }
-        log("start: helper=\(Bluetooth.tool == nil ? "missing" : "found") access=\(Bluetooth.access) sleepWatch=\(power.isWatchingSleep)")
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unbundled"
+        log("start: version=\(version) helper=\(Bluetooth.tool == nil ? "missing" : "found") access=\(Bluetooth.access) sleepWatch=\(power.isWatchingSleep) releaseOnSleep=\(releaseOnSleep) takeOnWake=\(takeOnWake)")
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refresh() }
     }
@@ -223,12 +234,15 @@ final class Switcher: ObservableObject {
             }
             let missing = devices.filter { !before.here.contains($0) }
             guard !missing.isEmpty else {
+                log("take: nothing to take, \(Device.list(devices)) already connected")
                 DispatchQueue.main.async {
                     self.apply(before)
                     self.finish(.idle)
                 }
                 return
             }
+            // Written before the first try, so a take that a sleep or a quit cuts off still leaves a line.
+            log("take: trying \(Device.list(missing))")
             DispatchQueue.main.async { self.hud.show(.taking, missing) }
             // One budget for the whole take, so a device that never answers cannot hold the controls for minutes.
             // Every device gets a try in each round, so one that never answers cannot starve the others.
@@ -277,10 +291,11 @@ final class Switcher: ObservableObject {
     func release(_ devices: [Device]) {
         guard !devices.isEmpty, let ticket = gate.begin() else { return }
         activity = .releasing
+        let heldBefore = held
         work.async {
             let report = Bluetooth.release(devices, ticket: ticket, until: Date().addingTimeInterval(12))
             let state = Self.read(battery: false)
-            log("release: \(Self.describe(report, of: devices))")
+            log("release: \(Self.describe(report, of: devices, heldBefore: heldBefore))")
             DispatchQueue.main.async {
                 if !self.gate.isCurrent(ticket) {
                     // Sleep cut in. What it did is in its own log line; this stale result is not shown.
@@ -328,21 +343,29 @@ final class Switcher: ObservableObject {
         // release still waiting for its turn must not act once the Mac has been asleep.
         gate.sleep()
         Bluetooth.runner.suspend(epoch: gate.epoch)
-        guard releaseOnSleep, !known.isEmpty, Bluetooth.access == .allowed else { return }
+        guard releaseOnSleep, !known.isEmpty, Bluetooth.access == .allowed else {
+            let reason = !releaseOnSleep ? "release on sleep is off" : known.isEmpty ? "no device is known here" : "no Bluetooth access"
+            return log("sleep: nothing released, \(reason)")
+        }
         let devices = known
+        let heldBefore = held
         let report = Bluetooth.release(devices, ticket: gate.epoch, until: started.addingTimeInterval(12), duringSleep: true)
-        log(String(format: "sleep: %@ in %.2f s", Self.describe(report, of: devices), Date().timeIntervalSince(started)))
+        log(String(format: "sleep: %@ in %.2f s", Self.describe(report, of: devices, heldBefore: heldBefore), Date().timeIntervalSince(started)))
         // An unchecked release says nothing about the devices, so the last known state stays.
         guard report.verified else { return }
         here = Set(report.stillHeld).intersection(here)
         held = Set(report.stillHeld)
     }
 
-    private static func describe(_ report: Bluetooth.ReleaseReport, of devices: [Device]) -> String {
+    /// `heldBefore` is the last pairing state this app read, so a Mac that held nothing does not log a release.
+    private static func describe(_ report: Bluetooth.ReleaseReport, of devices: [Device], heldBefore: Set<Device>) -> String {
         guard report.verified else { return "asked to release \(Device.list(devices)), could not check the result" }
-        let released = devices.filter { !report.stillHeld.contains($0) }
+        let gone = devices.filter { !report.stillHeld.contains($0) }
+        let released = gone.filter(heldBefore.contains)
+        let absent = gone.filter { !heldBefore.contains($0) }
         var parts: [String] = []
         if !released.isEmpty { parts.append("released \(Device.list(released))") }
+        if !absent.isEmpty { parts.append("not paired here: \(Device.list(absent))") }
         if !report.stillHeld.isEmpty { parts.append("STILL PAIRED: \(Device.list(report.stillHeld))") }
         return parts.joined(separator: "; ")
     }
