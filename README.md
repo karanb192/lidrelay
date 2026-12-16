@@ -63,7 +63,7 @@ Hardware results with one Magic Keyboard and one Magic Mouse on macOS 27.2. Each
 | Release and take by hand between two Macs, keyboard and mouse | Works, with 0.1.0 on 1 December 2026. Both connected on the first try |
 | A Mac cannot take a device another Mac still holds | Confirmed with 0.1.0 on 1 December 2026. 5 attempts over 94 seconds, no connection |
 | Release when the lid closes | Worked with 0.1.1 on 6 and 15 December 2026: one sleep each day left this Mac holding neither device. Not tried with 0.1.2 |
-| Take when the screen wakes | Worked with 0.1.1 on 6 and 15 December 2026: three wakes connected both devices. Not tried with 0.1.2 |
+| Take when the screen wakes | Worked with 0.1.1 on 6 December 2026: two wakes connected both devices. Not tried with 0.1.2 |
 | The whole handover, lid to lid | Not reliable yet. On 15 December 2026 a keyboard and a mouse answered neither Mac for about ten minutes after a release, and a cable brought them back. Cause not found. It also fails when "Release when this Mac sleeps" is off on the Mac being left |
 | Touch ID on a Magic Keyboard after a switch | Not tested yet |
 | Magic Trackpad | Not tested yet |
