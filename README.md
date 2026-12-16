@@ -2,7 +2,7 @@
 
 Switch a Magic Keyboard, Magic Mouse or Magic Trackpad between two Macs by closing one lid and opening the other. No cable, no trip to Bluetooth settings, no clicks.
 
-> Pre-release. A handover by hand worked with a Magic Keyboard and a Magic Mouse on version 0.1.0. The lid doing it on its own is not tested on hardware yet, and neither are the changes in 0.1.1. [Status](#status) has the full list.
+> Pre-release. A handover by hand worked with a Magic Keyboard and a Magic Mouse on version 0.1.0. The lid doing it on its own has worked on some days and failed on others, so it is not reliable yet. The changes in 0.1.2 are not tried on hardware. [Status](#status) has the full list.
 
 <p align="center">
   <img src="docs/arrival.png" width="440" alt="The arrival display, a black panel that drops from the notch, showing a keyboard and a mouse with the words Keyboard and mouse are here">
@@ -56,17 +56,19 @@ open build/LidRelay.app
 
 ## Status
 
-Hardware results from 1 December 2026, with version 0.1.0 on macOS 27.2, one Magic Keyboard and one Magic Mouse. Version 0.1.1 changed how a take works and has not been through these yet.
+Hardware results with one Magic Keyboard and one Magic Mouse on macOS 27.2. Each row names the version and the date it comes from. The current version is 0.1.2.
 
 | What | State |
 |---|---|
-| Release and take by hand between two Macs, keyboard and mouse | Works. Both connected on the first try |
-| A Mac cannot take a device another Mac still holds | Confirmed. 5 attempts over 94 seconds, no connection |
-| Release when the lid closes | Not tested yet |
-| Take when the screen wakes | Not tested yet. The wake trigger itself fires |
+| Release and take by hand between two Macs, keyboard and mouse | Works, with 0.1.0 on 1 December 2026. Both connected on the first try |
+| A Mac cannot take a device another Mac still holds | Confirmed with 0.1.0 on 1 December 2026. 5 attempts over 94 seconds, no connection |
+| Release when the lid closes | Worked with 0.1.1 on 6 and 15 December 2026: one sleep each day left this Mac holding neither device. Not tried with 0.1.2 |
+| Take when the screen wakes | Worked with 0.1.1 on 6 December 2026: two wakes connected both devices. Not tried with 0.1.2 |
+| The whole handover, lid to lid | Not reliable yet. On 15 December 2026 a keyboard and a mouse answered neither Mac for about ten minutes after a release, and a cable brought them back. Cause not found. It also fails when "Release when this Mac sleeps" is off on the Mac being left |
 | Touch ID on a Magic Keyboard after a switch | Not tested yet |
 | Magic Trackpad | Not tested yet |
-| What 0.1.1 changed. Take for a device paired here but not connected, a take through a pairing this Mac still holds, the star request | Unit tests cover when the star request falls due. Not tried on hardware yet |
+| What 0.1.1 changed. Take for a device paired here but not connected, a take through a pairing this Mac still holds, the star request | Unit tests cover when the star request falls due. Not checked on hardware one by one |
+| What 0.1.2 changed. The release check reads the pairing list again before it calls a device still paired, and the log says the version, the settings and what a sleep or a take did | Unit tests cover the repeated check. Not tried on hardware yet |
 
 ## Limits
 
